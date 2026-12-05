@@ -12,7 +12,8 @@
   const sheetRoot = document.getElementById("sheet-root");
   let user = null;     // { id, email }
   let S = null;        // everything this person has saved
-  const ui = { tab: "home", logOffset: 0, sheet: null, authMode: "signin", authMsg: "", authErr: "", recovery: false, sync: "saved", suggestion: null };
+  const ui = { tab: "home", logOffset: 0, sheet: null, authMode: "signin", authMsg: "", authErr: "", recovery: false, sync: "saved", suggestion: null,
+    focusLen: 45, focusLabel: "Study", focusResult: null, lbOffset: 0, lbDay: null };
 
   // ---------- Small helpers ----------
   const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -23,6 +24,8 @@
     log: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>',
     move: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="4" r="2"/><path d="m7 21 3-6 3 2 1 4M10 15l1-5 4 2 3-1M11 10 8 11l-2 3"/></svg>',
     me: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3.2"/></svg>',
+    focus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 2.5 14 10l7.5 2-7.5 2-2 7.5-2-7.5-7.5-2 7.5-2z"/></svg>',
+    lookback: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg>',
     plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
     lock: '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
   };
@@ -43,6 +46,15 @@
     r.setProperty("--ink", s.ink); r.setProperty("--muted", s.muted); r.setProperty("--surface", s.surface);
     r.setProperty("--line", s.line); r.setProperty("--accent", s.accent); r.setProperty("--on-accent", s.onAccent);
     document.documentElement.style.colorScheme = s.dark ? "dark" : "light";
+    // Ripples start where the sun (or the moon) is: left at dawn, high at noon, right at dusk.
+    const d = now(), m = d.getHours() * 60 + d.getMinutes();
+    const dayT = Math.min(1, Math.max(0, (m - 330) / (1110 - 330)));
+    const nightT = Math.min(1, ((m - 1110 + 1440) % 1440) / (1440 - (1110 - 330)));
+    const t = m >= 330 && m < 1110 ? dayT : nightT;
+    r.setProperty("--sun-x", (12 + 76 * t).toFixed(1) + "%");
+    r.setProperty("--sun-y", (24 - 14 * Math.sin(Math.PI * t)).toFixed(1) + "%");
+    r.setProperty("--ripple", s.dark ? "rgba(169,188,224,.16)" : "rgba(255,255,255,.55)");
+    r.setProperty("--glow", s.dark ? "rgba(243,210,122,.10)" : "rgba(255,255,255,.45)");
     const meta = $('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", s.top);
     return s;
@@ -59,7 +71,8 @@
     };
   }
   function freshState() {
-    return { version: 1, profile: null, routine: defaultRoutine(), plans: {}, foodLog: [], weights: [], workoutChecks: {}, updatedAt: 0 };
+    return { version: 2, profile: null, routine: defaultRoutine(), plans: {}, foodLog: [], weights: [], workoutChecks: {},
+      focus: [], focusRun: null, checkins: {}, notes: [], music: { loved: [], skipped: {} }, starredQuotes: [], updatedAt: 0 };
   }
   const localKey = () => "jugnu:" + (user ? user.id : "local");
   function readLocal() {
@@ -73,6 +86,11 @@
     const s = Object.assign(base, state || {});
     s.routine = Object.assign(defaultRoutine(), s.routine || {});
     s.plans = s.plans || {}; s.foodLog = s.foodLog || []; s.weights = s.weights || []; s.workoutChecks = s.workoutChecks || {};
+    s.focus = s.focus || []; s.checkins = s.checkins || {}; s.notes = s.notes || []; s.starredQuotes = s.starredQuotes || [];
+    s.music = Object.assign({ loved: [], skipped: {} }, s.music || {});
+    if (s.focusRun === undefined) s.focusRun = null;
+    // Older plans called the bedtime block "Wind down".
+    Object.values(s.plans).forEach((p) => (p.blocks || []).forEach((b) => { if (b.kind === "checkIn" && b.title === "Wind down") { b.title = "Check-in"; b.note = "Before bed · two minutes"; } }));
     return s;
   }
   let pushTimer = null;
@@ -161,17 +179,20 @@
     if (!S.profile) { app.innerHTML = setupView(); return; }
     let body = "";
     if (ui.tab === "home") body = homeView();
+    else if (ui.tab === "focus") body = focusView();
     else if (ui.tab === "log") body = logView();
+    else if (ui.tab === "lookback") body = lookbackView();
     else if (ui.tab === "move") body = moveView();
     else body = meView();
     app.innerHTML = '<main class="screen">' + body + "</main>" + tabBar();
+    if (ui.tab === "focus") startNebula(); else stopNebula();
   }
 
   function tabBar() {
     const t = (id, label) => '<button class="tab' + (ui.tab === id ? " on" : "") + '" data-act="tab" data-tab="' + id + '">' + ICONS[id] + "<span>" + label + '</span><i class="pip"></i></button>';
-    return '<nav class="tabbar"><div class="in">' + t("home", "Home") + t("log", "Log") +
+    return '<nav class="tabbar"><div class="in">' + t("home", "Home") + t("focus", "Focus") +
       '<div style="flex:1"><button class="plus" data-act="quick" aria-label="Quick add">' + ICONS.plus + "</button></div>" +
-      t("move", "Move") + t("me", "Me") + "</div></nav>";
+      t("log", "Log") + t("lookback", "Look back") + "</div></nav>";
   }
 
   // ----- Sign in -----
@@ -308,10 +329,12 @@
       '<button class="avatar" data-act="tab" data-tab="me" aria-label="Settings">' + esc(initials()) + "</button></div>" +
       '<div><div class="serif s-42">' + greetingWord() + '</div><div class="row" style="align-items:flex-start;gap:8px"><span class="script" style="font-size:50px">' + esc(S.profile.name) + "</span>" +
       '<span style="color:var(--accent);margin-top:10px">' + star() + "</span></div></div>";
+    const evening = n.getHours() >= 21 || n.getHours() < 4;
     if (plan && plan.accepted) {
-      html += rightNowCard(plan, n) + mealsCard(n) + '<div class="card stack" style="gap:14px">' + weekStars(n) + '<div class="hr"></div>' + quoteBlock(n) + "</div>" + todayList(plan, n);
+      html += rightNowCard(plan, n) + (evening ? checkinCard(n) : "") + workoutCard(n) + mealsCard(n) + musicCard(n) +
+        '<div class="card stack" style="gap:14px">' + weekStars(n) + '<div class="hr"></div>' + quoteBlock(n) + "</div>" + todayList(plan, n);
     } else {
-      html += planMyDayCard(n) + mealsCard(n) + '<div class="card">' + quoteBlock(n) + "</div>";
+      html += planMyDayCard(n) + (evening ? checkinCard(n) : "") + mealsCard(n) + musicCard(n) + '<div class="card">' + quoteBlock(n) + "</div>";
     }
     return html;
   }
@@ -393,7 +416,9 @@
   }
   function quoteBlock(n) {
     const q = J.quoteFor(n);
-    return '<div class="stack"><div class="caps">Today\'s line</div><div class="serif s-28">' + esc(q.t) + "</div>" +
+    const qi = J.QUOTES.indexOf(q), starred = S.starredQuotes.includes(qi);
+    return '<div class="stack"><div class="row between"><div class="caps">Today\'s line</div><button class="icon-btn' + (starred ? " on" : "") + '" data-act="star-quote" data-i="' + qi + '" aria-label="' + (starred ? "Unstar this line" : "Keep this line") + '">' + star("sm") + "</button></div>" +
+      '<div class="serif s-28">' + esc(q.t) + "</div>" +
       (q.o ? '<div class="small muted">' + esc(q.o) + "</div>" : "") + '<div class="small muted">' + esc(q.s) + "</div></div>";
   }
   function todayList(plan, n) {
@@ -477,6 +502,10 @@
     });
     const key = J.dayKey(day);
     S.weights.filter((w) => J.dayKey(w.date) === key).forEach((w) => items.push({ time: w.date, title: "Weigh-in", detail: Fmt.kg(w.kg) + " kg", done: true }));
+    S.focus.filter((f) => J.dayKey(f.start) === key).forEach((f) => items.push({ time: f.start, title: "Focus · " + f.label,
+      detail: f.minutesDone + " min · " + (f.status === "supernova" ? "supernova ✦" : f.status === "star" ? "a star ✦" : "drifted"), done: f.status !== "drifted" }));
+    S.notes.filter((x) => J.dayKey(x.time) === key).forEach((x) => items.push({ time: x.time, title: "Note", detail: x.text, done: true }));
+    if (S.checkins[key]) items.push({ time: S.checkins[key].time, title: "Check-in", detail: (S.checkins[key].words || []).filter(Boolean).join(" · "), done: true });
     items.sort((a, b) => new Date(a.time) - new Date(b.time));
     let html = '<div class="card pad-16"><div class="caps" style="margin-bottom:10px">The day</div>';
     if (!items.length) html += '<div class="small muted">Nothing here yet. Plan the day on Home, or log a meal.</div>';
@@ -490,7 +519,7 @@
   // ----- Move (today's workout) -----
   function moveView() {
     const n = now(), w = J.workoutDay(midday(n), S.routine);
-    let html = '<div class="caps">' + esc(Fmt.header(n)) + "</div>";
+    let html = '<button class="back" data-act="tab" data-tab="home">‹ Home</button><div class="caps">' + esc(Fmt.header(n)) + "</div>";
     if (w.kind === "rest") {
       return html + '<div class="card stack"><div class="serif s-52">Rest day</div><div class="serif s-25 muted">Muscles grow on rest days. The walk still counts, so keep that one.</div></div>' + nextSessions(n);
     }
@@ -531,7 +560,7 @@
     const syncText = !sb ? "Saved on this phone only. Accounts switch on once Jugnu is connected to its database."
       : ui.sync === "offline" ? "Offline: saved on this phone, and will sync when you're back online."
       : ui.sync === "saving" ? "Saving…" : "Saved to your account" + (user.email ? " (" + user.email + ")" : "") + ".";
-    return '<div class="stack tight"><div class="caps">You</div><div class="serif s-52">' + esc(S.profile.name) + "</div></div>" +
+    return '<button class="back" data-act="tab" data-tab="home">‹ Home</button><div class="stack tight"><div class="caps">You</div><div class="serif s-52">' + esc(S.profile.name) + "</div></div>" +
       '<div class="card stack"><div class="caps">Your daily targets</div><div class="row between"><span>Eat</span><span class="strong">' + Fmt.num(calorieTarget(n)) + " kcal</span></div>" +
       '<div class="row between"><span>Protein</span><span class="strong">' + proteinTarget() + " g</span></div>" +
       '<div class="small muted">' + (S.profile.goalKg ? "Worked out from your latest weight (" + Fmt.kg(currentWeight()) + " kg), height and age, aiming for " + Fmt.kg(S.profile.goalKg).replace(".0", "") + " kg by " + Fmt.dayMonth(J.fromKey(S.profile.goalDate)) + ", at most about 0.75 kg a week." : "Worked out to keep your weight where it is.") +
@@ -572,6 +601,9 @@
     else if (sh.kind === "weigh") inner = weighSheet();
     else if (sh.kind === "block") inner = blockSheet();
     else if (sh.kind === "entry") inner = entrySheet();
+    else if (sh.kind === "checkin") inner = checkinSheet();
+    else if (sh.kind === "note") inner = noteSheet();
+    else if (sh.kind === "focus-stop") inner = focusStopSheet();
     const wasOpen = $(".sheet.open", sheetRoot);
     sheetRoot.innerHTML = '<div class="scrim' + (wasOpen ? " open" : "") + '" data-act="close"></div><div class="sheet' + (wasOpen ? " open" : "") + '" role="dialog" aria-modal="true"><div class="grab"></div>' + inner + "</div>";
   }
@@ -583,11 +615,17 @@
     const n = now(), slot = J.slotAt(n), planned = plannedFor(slot, n);
     const w = J.workoutDay(midday(n), S.routine);
     const row = (act, title, detail, extra) => '<button data-act="' + act + '"' + (extra || "") + '><div class="medium">' + esc(title) + '</div><div class="small muted">' + esc(detail) + "</div></button>";
+    const evening = n.getHours() >= 20 || n.getHours() < 4;
+    const checked = !!S.checkins[J.dayKey(n)];
     return '<div class="caps" style="margin-bottom:6px">Quick add</div><div class="action-list">' +
+      (S.focusRun ? row("go-focus", "Back to your focus", "A star is forming") : row("go-focus", "Start a focus timer", "Grow a star while you study")) +
+      (evening && !checked ? row("checkin", "Tonight's check-in", "Two minutes, then today's star lights up") : "") +
       row("food", "Log food", "Type what you ate", ' data-slot="' + slot + '"') +
       (planned.length && !isLogged(slot, n) ? row("ate-plan", "I ate my planned " + J.SLOT[slot].name.toLowerCase(), J.planSummary(planned), ' data-slot="' + slot + '"') : "") +
       row("weigh", "Weigh in", "Last: " + Fmt.kg(currentWeight()) + " kg") +
       row("go-move", "Today's workout", w.kind === "session" ? w.session.title + " · " + w.note : w.kind === "rest" ? "Rest day" : "Easy stretch") +
+      row("note", "Jot a note", "A thought to keep") +
+      (!evening && !checked ? row("checkin", "Check-in", "How today feels, in two minutes") : "") +
       "</div>";
   }
 
@@ -600,6 +638,7 @@
       '<div class="stack">' +
       '<label class="field">What did you eat?<textarea class="input" data-act="food-text" data-autofocus placeholder="2 roti, dal, bhindi, curd" autocapitalize="off" autocomplete="off" spellcheck="false">' + esc(sh.text || "") + "</textarea></label>" +
       '<div class="tiny muted">Separate foods with commas. Amounts like 2, half, 1 katori, a glass, 100 g or big bowl all work.</div>' +
+      frequentChips() +
       '<label class="field">Meal' + select("slot", sh.slot, slotOptions).replace("<select", '<select data-act="food-slot"') + "</label>" +
       (!sh.text && planned.length ? '<button class="pill sm ghost" data-act="food-use-plan" style="height:auto;padding:10px 14px;flex-direction:column;align-items:flex-start;gap:2px"><span class="medium">Use the plan</span><span class="tiny muted" style="text-align:left">' + esc(J.planSummary(planned)) + "</span></button>" : "") +
       '<div id="found">' + foundList() + "</div>" +
@@ -666,6 +705,8 @@
     return '<div class="stack tight" style="margin-bottom:8px"><div class="serif s-34">' + esc(b.title) + '</div><div class="small muted">' + Fmt.range(b.start, b.end) + "</div></div>" +
       '<div class="action-list">' +
       (b.kind === "workout" ? btn("b-moves", "See the moves") : "") +
+      (b.kind === "checkIn" && !S.checkins[J.dayKey(now())] ? btn("b-checkin", "Do the check-in now") : "") +
+      (b.kind === "study" ? btn("b-focus", "Start a focus timer") : "") +
       (b.status !== "done" ? btn("b-done", "Done, earn the star ✦") : btn("b-undo", "Not done yet")) +
       (!b.isFixed ? btn("b-push", "Push back 30 minutes") + btn("b-now", "Move to now") : "") +
       (b.status !== "skipped" ? btn("b-skip", "Skip today", "danger") : "") +
@@ -680,6 +721,377 @@
       (e.unit ? '<button data-act="e-amt" data-dir="1">More: ' + esc(J.unitLabel(e.unit, e.amount + step)) + "</button>" : "") +
       (e.unit && e.amount - step > 0 ? '<button data-act="e-amt" data-dir="-1">Less: ' + esc(J.unitLabel(e.unit, e.amount - step)) + "</button>" : "") +
       '<button data-act="e-remove" class="danger">Remove</button><button data-act="close">Cancel</button></div>';
+  }
+
+  // ---------- Home extras: check-in, workout and music cards ----------
+  function checkinCard(n) {
+    const c = S.checkins[J.dayKey(n)];
+    if (c) {
+      return '<div class="card stack"><div class="caps">Tonight\'s check-in</div><div class="serif s-28">Today\'s star is lit ' + star() + "</div>" +
+        ((c.words || []).filter(Boolean).length ? '<div class="small muted">' + esc(c.words.filter(Boolean).join(" · ")) + "</div>" : "") + "</div>";
+    }
+    return '<div class="card stack"><div class="caps ink">Tonight\'s check-in</div><div class="serif s-28">How did today feel?</div>' +
+      '<div class="small muted">Two minutes: your mood, one good thing and three words. Then today\'s star lights up.</div>' +
+      '<button class="pill sm" data-act="checkin">Start the check-in</button></div>';
+  }
+  function workoutCard(n) {
+    if (n.getHours() >= 13) return "";
+    const w = J.workoutDay(midday(n), S.routine);
+    if (w.kind !== "session") return "";
+    const plan = planFor(n), block = plan && plan.blocks.find((b) => b.kind === "workout");
+    if (block && (block.status === "done" || block.status === "skipped")) return "";
+    const checks = S.workoutChecks[J.dayKey(n)] || [];
+    return '<div class="card stack"><div class="row between base"><div class="caps">Today\'s moves</div><div class="small muted">' + esc(w.note.split(" · ").slice(0, 2).join(" · ")) + "</div></div>" +
+      '<div class="serif s-28">' + esc(w.session.title) + '</div><div class="small muted">' + checks.length + " of " + w.session.exercises.length + " moves ticked · " + w.session.minutes + " min, easy on the knees</div>" +
+      '<button class="pill sm ghost" data-act="tab" data-tab="move">See the moves</button></div>';
+  }
+  const dayNumber = (date) => { const d = J.dayStart(date); return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000); };
+  function musicPicks(moment) {
+    const set = J.MUSIC[moment], today = J.dayKey(now());
+    const ok = set.picks.filter((p) => !(S.music.skipped[p.id] && S.music.skipped[p.id] >= today));
+    const loved = ok.filter((p) => S.music.loved.includes(p.id));
+    const rest = ok.filter((p) => !S.music.loved.includes(p.id));
+    const k = rest.length ? dayNumber(now()) % rest.length : 0;
+    return loved.concat(rest.slice(k), rest.slice(0, k));
+  }
+  function musicCard(n, forced) {
+    const moment = forced || J.musicMoment(n, planFor(n), !!S.focusRun);
+    const set = J.MUSIC[moment];
+    const picks = musicPicks(moment).slice(0, 3);
+    const rows = picks.map((p) => {
+      const loved = S.music.loved.includes(p.id);
+      return '<div class="song"><div class="main"><div class="t">' + esc(p.title) + '</div><div class="a">' + esc(p.artist || "Pick any version you like") + "</div></div>" +
+        '<button class="icon-btn' + (loved ? " on" : "") + '" data-act="music-love" data-id="' + esc(p.id) + '" aria-label="' + (loved ? "Loved" : "Love it") + '">♥</button>' +
+        '<button class="icon-btn" data-act="music-skip" data-id="' + esc(p.id) + '" aria-label="Not now">✕</button>' +
+        '<a class="icon-btn" href="' + esc(J.spotifyLink(p)) + '" target="_blank" rel="noopener" aria-label="Play ' + esc(p.title) + ' on Spotify">▶</a></div>';
+    }).join("");
+    return '<div class="card pad-16"><div class="caps">Music for ' + esc(set.name) + '</div><div class="small muted" style="margin:2px 0 6px">' + esc(set.line) + "</div>" +
+      (rows || '<div class="small muted">You\'ve set these aside for now. They\'ll be back in a few days.</div>') +
+      '<div class="tiny muted" style="margin-top:8px">▶ plays it in Spotify. ♥ keeps a song near the top; ✕ hides it for three days.</div></div>';
+  }
+
+  // ---------- Focus: a cloud pulls together into a star ----------
+  const focusRemaining = () => (S.focusRun ? Math.max(0, new Date(S.focusRun.start).getTime() + S.focusRun.minutes * 60000 - Date.now()) : 0);
+  function clock(ms) {
+    const sec = Math.ceil(ms / 1000), h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s2 = sec % 60;
+    return (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(s2).padStart(2, "0");
+  }
+  const stardust = () => {
+    let stars = 0;
+    Object.values(S.plans).forEach((p) => { stars += (p.blocks || []).filter((b) => b.status === "done").length; });
+    return stars * 10 + S.focus.reduce((a, f) => a + (f.minutesDone || 0), 0);
+  };
+  function resultTitle(r) { return r.status === "supernova" ? "Supernova!" : r.status === "star" ? "A star is born" : "The cloud drifted"; }
+  function focusView() {
+    const n = now(), run = S.focusRun, res = !run && ui.focusResult;
+    const today = J.dayKey(n);
+    const todays = S.focus.filter((f) => J.dayKey(f.start) === today);
+    const todayMin = todays.reduce((a, f) => a + f.minutesDone, 0);
+    let html = '<div class="stack tight"><div class="caps">' + esc(Fmt.header(n)) + " · Focus</div><div class=\"serif s-46\">" +
+      (run ? "A star is forming" : res ? resultTitle(res) : "Grow a star") + "</div></div>" +
+      '<div class="nebula-wrap"><canvas id="nebula" aria-hidden="true"></canvas></div>';
+    if (run) {
+      html += '<div class="timer" id="focus-timer">' + clock(focusRemaining()) + "</div>" +
+        '<div class="small muted" style="text-align:center;margin-top:-10px">' + esc(run.label) + " · " + run.minutes + " min" + (run.minutes >= 90 ? " · ends in a supernova" : "") + "</div>" +
+        '<div class="card small" style="text-align:center">Stay with it. Leave this screen if you need to, the timer keeps going. Stopping early lets the cloud drift apart.</div>' +
+        '<button class="pill ghost" data-act="focus-stop">Stop early</button>';
+    } else if (res) {
+      const line = res.status === "drifted"
+        ? res.minutes + " minutes still count as stardust. The next cloud is waiting."
+        : res.minutes + " minutes of " + esc(res.label.toLowerCase()) + (res.status === "supernova" ? ": a big star's ending, scattering stardust everywhere." : ", and a new star in your sky.");
+      html += '<div class="card stack" style="text-align:center"><div class="serif s-25">' + line + "</div>" +
+        (res.away ? '<div class="small muted">You stepped away ' + res.away + (res.away === 1 ? " time." : " times.") + "</div>" : "") + "</div>" +
+        '<button class="pill" data-act="focus-again">Grow another</button>';
+    } else {
+      const lens = [[25, ""], [45, ""], [60, ""], [90, "supernova"], [120, "supernova"]];
+      html += '<div class="card stack"><label class="field">What are you focusing on?<input class="input" data-act="focus-label" value="' + esc(ui.focusLabel) + '" maxlength="40"></label>' +
+        '<div class="caps">How long</div><div class="lengths">' + lens.map(([m, tag]) =>
+          '<button class="' + (ui.focusLen === m ? "on" : "") + '" data-act="focus-len" data-m="' + m + '">' + m + " min" + (tag ? "<small>nova</small>" : "") + "</button>").join("") + "</div>" +
+        '<button class="pill" data-act="focus-start">' + star("sm") + " Start</button></div>" +
+        '<div class="card stack"><div class="caps">Black holes</div><div class="small">Instagram and YouTube pull you in. Before you start, silence them: on iPhone, Settings → Focus → turn on a Focus that allows only calls; on Android, Digital Wellbeing → Focus mode, then pick Instagram and YouTube.</div></div>';
+    }
+    html += musicCard(n, "study");
+    html += '<div class="card stack"><div class="caps">Your stardust</div><div class="stats">' +
+      '<div><div class="n">' + todayMin + '</div><div class="l">min today</div></div>' +
+      '<div><div class="n">' + todays.filter((f) => f.status !== "drifted").length + '</div><div class="l">stars today</div></div>' +
+      '<div><div class="n">' + Fmt.num(stardust()) + '</div><div class="l">stardust in all</div></div></div>' +
+      (todays.length ? todays.slice().reverse().map((f) => '<div class="row between small" style="border-top:1px solid var(--line);padding-top:8px"><span>' + Fmt.short(f.start) + " · " + esc(f.label) + '</span><span class="muted">' +
+        f.minutesDone + " min · " + (f.status === "supernova" ? "supernova" : f.status === "star" ? "star" : "drifted") + "</span></div>").join("") : "") +
+      '<div class="tiny muted">Every finished block earns 10 stardust, and every minute of focus earns 1.</div></div>';
+    return html;
+  }
+  function startFocus() {
+    S.focusRun = { id: J.newID(), start: now().toISOString(), minutes: ui.focusLen, label: (ui.focusLabel || "Focus").trim() || "Focus", away: 0 };
+    ui.focusResult = null;
+    save(); render();
+  }
+  function completeFocus(early) {
+    const r = S.focusRun;
+    if (!r) return;
+    const elapsed = Math.round((Date.now() - new Date(r.start).getTime()) / 60000);
+    const minutesDone = Math.max(0, Math.min(r.minutes, elapsed));
+    const status = early ? "drifted" : r.minutes >= 90 ? "supernova" : "star";
+    S.focus.push({ id: r.id, start: r.start, end: now().toISOString(), minutes: r.minutes, minutesDone, label: r.label, status, away: r.away || 0 });
+    S.focusRun = null;
+    if (!early) {
+      const plan = planFor(r.start);
+      const study = plan && plan.blocks.find((b) => b.kind === "study" && b.status !== "done");
+      if (study) study.status = "done";
+    }
+    ui.focusResult = { status, minutes: minutesDone, label: r.label, away: r.away || 0 };
+    save();
+    if (!early) toast(status === "supernova" ? "Supernova! ✦" : "A star is born ✦");
+    if (!ui.sheet) render();
+  }
+  let nebula = null;
+  function stopNebula() { if (nebula) cancelAnimationFrame(nebula.raf); nebula = null; }
+  function startNebula() {
+    const canvas = $("#nebula");
+    if (!canvas) { stopNebula(); return; }
+    stopNebula();
+    const ctx = canvas.getContext("2d");
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const size = canvas.clientWidth || 300;
+    canvas.width = canvas.height = Math.round(size * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    let seed = 11;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const parts = Array.from({ length: 160 }, () => ({ a: rnd() * 6.283, r: 0.16 + Math.pow(rnd(), 0.7) * 0.84, sp: (0.04 + rnd() * 0.14) * (rnd() < 0.5 ? -1 : 1), s: 0.6 + rnd() * 1.7, tw: rnd() * 6.283 }));
+    const cs = getComputedStyle(document.documentElement);
+    nebula = { canvas, ctx, size, parts, ink: cs.getPropertyValue("--ink").trim(), accent: cs.getPropertyValue("--accent").trim(), raf: 0, last: 0,
+      still: window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches };
+    const loop = (ts) => {
+      if (!nebula) return;
+      nebula.raf = requestAnimationFrame(loop);
+      if (ts - nebula.last < 40) return;
+      nebula.last = ts;
+      drawNebula(nebula.still ? 0 : ts / 1000);
+    };
+    nebula.raf = requestAnimationFrame(loop);
+  }
+  function starPath(ctx, x, y, r) {
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const ang = (i * Math.PI) / 4 - Math.PI / 2, rad = i % 2 === 0 ? r : r * 0.3;
+      ctx.lineTo(x + Math.cos(ang) * rad, y + Math.sin(ang) * rad);
+    }
+    ctx.closePath();
+  }
+  function drawNebula(t) {
+    const { ctx, size, parts, ink, accent } = nebula;
+    const c = size / 2, R = size * 0.46;
+    ctx.clearRect(0, 0, size, size);
+    const res = !S.focusRun && ui.focusResult;
+    const drifted = res && res.status === "drifted";
+    const p = S.focusRun ? Math.min(1, 1 - focusRemaining() / (S.focusRun.minutes * 60000)) : res && !drifted ? 1 : 0;
+    const pull = p * p * (3 - 2 * p);
+    const spread = drifted ? 1.5 : 1;
+    ctx.fillStyle = ink;
+    for (const q of parts) {
+      const ang = q.a + t * q.sp * (1 + 2.5 * pull);
+      const rr = R * q.r * (1 - 0.84 * pull) * spread;
+      ctx.globalAlpha = (drifted ? 0.14 : 0.22 + 0.38 * (1 - pull)) * (0.65 + 0.35 * Math.sin(t * 1.6 + q.tw));
+      ctx.beginPath();
+      ctx.arc(c + Math.cos(ang) * rr, c + Math.sin(ang) * rr * 0.86, q.s * (1 - 0.35 * pull), 0, 6.283);
+      ctx.fill();
+    }
+    if (!drifted) {
+      const glowR = 12 + 80 * pull;
+      const g = ctx.createRadialGradient(c, c, 0, c, c, glowR);
+      g.addColorStop(0, accent);
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.globalAlpha = 0.2 + 0.6 * pull;
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(c, c, glowR, 0, 6.283); ctx.fill();
+      ctx.globalAlpha = 0.45 + 0.55 * pull;
+      ctx.fillStyle = accent;
+      starPath(ctx, c, c, 3 + 24 * pull + (res ? 3 * Math.sin(t * 3) : 0));
+      ctx.fill();
+      if (res && res.status === "supernova") {
+        ctx.strokeStyle = accent; ctx.lineWidth = 2;
+        for (let i = 0; i < 3; i++) {
+          const ph = (t * 0.3 + i / 3) % 1;
+          ctx.globalAlpha = (1 - ph) * 0.6;
+          ctx.beginPath(); ctx.arc(c, c, 24 + ph * R, 0, 6.283); ctx.stroke();
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+  function focusStopSheet() {
+    const r = S.focusRun;
+    const done = r ? Math.max(0, Math.round((Date.now() - new Date(r.start).getTime()) / 60000)) : 0;
+    return '<div class="stack tight" style="margin-bottom:8px"><div class="serif s-34">Let the cloud drift?</div><div class="small muted">You\'ve grown ' + done + " of " + (r ? r.minutes : 0) +
+      " minutes. Stopping now means no star this time, but the minutes still count as stardust.</div></div>" +
+      '<div class="action-list"><button data-act="close">Keep going</button><button class="danger" data-act="focus-end">Stop now</button></div>';
+  }
+
+  // ---------- Check-in and notes ----------
+  const MOODS = [[1, "Heavy", 6], [2, "Low", 9], [3, "Okay", 12], [4, "Good", 16], [5, "Glowing", 21]];
+  const LEVELS = { energy: [[1, "Low"], [2, "Okay"], [3, "High"]], stress: [[1, "Calm"], [2, "Some"], [3, "A lot"]] };
+  function checkinSheet() {
+    const c = ui.sheet.c;
+    const segBtns = (name) => '<div class="seg">' + LEVELS[name].map(([v, l]) =>
+      '<button type="button" class="' + (c[name] === v ? "on" : "") + '" data-act="ci-set" data-k="' + name + '" data-v="' + v + '">' + l + "</button>").join("") + "</div>";
+    return sheetHeader("Tonight's check-in", '<button class="link" data-act="ci-save">Save</button>') +
+      '<div class="stack" style="gap:16px">' +
+      '<div class="stack"><div class="caps">How was today?</div><div class="moods">' + MOODS.map(([v, l, sz]) =>
+        '<button type="button" class="' + (c.mood === v ? "on" : "") + '" data-act="ci-set" data-k="mood" data-v="' + v + '"><span class="star" style="width:' + sz + "px;height:" + sz + 'px"></span>' + l + "</button>").join("") + "</div></div>" +
+      '<div class="row"><div class="stack grow"><div class="caps">Energy</div>' + segBtns("energy") + '</div></div>' +
+      '<div class="stack"><div class="caps">Stress</div>' + segBtns("stress") + "</div>" +
+      '<label class="field">Sleep last night' + select("ci-sleep", c.sleep, [[4, "4 hours or less"], [5, "5 hours"], [6, "6 hours"], [7, "7 hours"], [8, "8 hours"], [9, "9 hours"], [10, "10 hours or more"]]).replace("<select", '<select data-act="ci-sleep"') + "</label>" +
+      '<label class="field">One good thing today<textarea class="input" data-act="ci-good" placeholder="Even a small one counts" style="min-height:64px">' + esc(c.good || "") + "</textarea></label>" +
+      '<div class="stack"><div class="caps">Three words for today</div><div class="words3">' + [0, 1, 2].map((i) =>
+        '<input class="input" data-act="ci-word" data-i="' + i + '" maxlength="20" value="' + esc(c.words[i] || "") + '" placeholder="' + ["calm", "busy", "proud"][i] + '">').join("") + "</div></div>" +
+      '<button class="pill" data-act="ci-save">' + star("sm") + " Light today's star</button></div>";
+  }
+  function saveCheckin() {
+    const c = ui.sheet.c, n = now(), key = J.dayKey(n);
+    if (!c.mood) { toast("Pick how today felt first"); return; }
+    S.checkins[key] = { mood: c.mood, energy: c.energy || null, stress: c.stress || null, sleep: +c.sleep || null, good: (c.good || "").trim(),
+      words: c.words.map((w) => (w || "").trim().toLowerCase()).filter(Boolean), time: n.toISOString() };
+    const plan = planFor(n);
+    if (plan) plan.blocks.forEach((b) => { if (b.kind === "checkIn") b.status = "done"; });
+    save();
+    closeSheet(() => toast("Today's star is lit ✦"));
+  }
+  function noteSheet() {
+    return sheetHeader("Jot a note", '<button class="link" data-act="note-save">Save</button>') +
+      '<div class="stack"><textarea class="input" data-act="note-text" data-autofocus placeholder="A thought, an idea, something to remember" style="min-height:120px">' + esc(ui.sheet.text || "") + "</textarea>" +
+      '<button class="pill" data-act="note-save">Save note</button></div>';
+  }
+
+  // ---------- Food: the foods you eat most come first ----------
+  function frequentChips() {
+    const since = Date.now() - 60 * 86400000, counts = {};
+    S.foodLog.forEach((e) => { if (e.foodId && new Date(e.time).getTime() >= since) counts[e.foodId] = (counts[e.foodId] || 0) + 1; });
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([id]) => J.FOOD_BY_ID[id]).filter(Boolean);
+    if (!top.length) return "";
+    return '<div class="stack tight"><div class="caps">Your usual</div><div class="row" style="flex-wrap:wrap;gap:6px">' + top.map((f) =>
+      '<button class="chip ghost" style="padding:6px 10px;font-size:13px" data-act="chip-food" data-food="' + f.id + '">+ ' + esc(f.name) + "</button>").join("") + "</div></div>";
+  }
+
+  // ---------- Look back ----------
+  function monthDays(y, mo) {
+    const out = [], count = new Date(y, mo + 1, 0).getDate();
+    for (let d = 1; d <= count; d++) {
+      const date = new Date(y, mo, d, 12), key = J.dayKey(date), plan = S.plans[key];
+      const focus = S.focus.filter((f) => J.dayKey(f.start) === key);
+      out.push({ d, date, key, stars: plan ? plan.blocks.filter((b) => b.status === "done").length : 0,
+        focusMin: focus.reduce((a, f) => a + f.minutesDone, 0), nova: focus.some((f) => f.status === "supernova"), checkin: S.checkins[key] || null,
+        notes: S.notes.filter((x) => J.dayKey(x.time) === key) });
+    }
+    return out;
+  }
+  function wordCounts(days) {
+    const counts = {};
+    days.forEach((d) => d.checkin && (d.checkin.words || []).forEach((w) => { if (w) counts[w] = (counts[w] || 0) + 1; }));
+    return Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  }
+  function postcard(y, mo) {
+    const days = monthDays(y, mo), name = J.MONTHS[mo];
+    const stars = days.reduce((a, d) => a + d.stars, 0), focusH = days.reduce((a, d) => a + d.focusMin, 0) / 60;
+    const checks = days.filter((d) => d.checkin).length;
+    if (!stars && !checks && !focusH) return '<div class="postcard"><div class="caps">Postcard · ' + name + '</div><div class="serif s-25" style="margin-top:8px">A quiet month in the sky.</div></div>';
+    const best = days.reduce((a, d) => (d.stars > a.stars ? d : a), days[0]);
+    const words = wordCounts(days).slice(0, 3).map((w) => w[0]);
+    const goods = days.filter((d) => d.checkin && d.checkin.good).map((d) => d.checkin.good);
+    const ws = S.weights.filter((w) => { const d = new Date(w.date); return d.getFullYear() === y && d.getMonth() === mo; });
+    const kg = ws.length > 1 ? ws[ws.length - 1].kg - ws[0].kg : null;
+    return '<div class="postcard"><div class="caps">Postcard · ' + name + " " + y + '</div><div class="stack" style="margin-top:10px;gap:8px;padding-right:56px">' +
+      '<div class="serif s-25">Dear ' + esc(S.profile.name) + ",</div>" +
+      '<div>In ' + name + " you lit <b>" + stars + "</b> stars" + (focusH >= 0.5 ? ", focused for <b>" + (Math.round(focusH * 10) / 10) + "</b> hours" : "") +
+      (checks ? " and checked in on <b>" + checks + "</b> evenings" : "") + ".</div>" +
+      (best && best.stars ? "<div>Your brightest day was " + Fmt.weekday(best.date) + " " + best.d + " " + name + ", with " + best.stars + " stars.</div>" : "") +
+      (kg !== null && Math.abs(kg) >= 0.1 ? "<div>The scale moved " + (kg < 0 ? Fmt.kg(-kg) + " kg down" : Fmt.kg(kg) + " kg up") + ".</div>" : "") +
+      (words.length ? "<div>Your words: <i>" + esc(words.join(", ")) + "</i>.</div>" : "") +
+      (goods.length ? "<div>One good thing: “" + esc(goods[goods.length - 1]) + "”</div>" : "") +
+      '<div class="script" style="font-size:24px;margin-top:4px">Love, Jugnu ✦</div></div></div>';
+  }
+  function skyMap(days, isCurrent, todayKey, monthName) {
+    const W = 340, H = 250;
+    let seed = days.length * 97 + days[0].date.getMonth() * 13 + days[0].date.getFullYear();
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const pts = days.map((d, i) => ({ d, x: 26 + (i % 7) * 48 + (rnd() - 0.5) * 22, y: 52 + Math.floor(i / 7) * 40 + (rnd() - 0.5) * 18 }));
+    const lit = pts.filter((p) => p.d.checkin);
+    let svg = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + esc(monthName) + ' as a night sky: one star per day">';
+    for (let i = 0; i < 40; i++) svg += '<circle cx="' + (rnd() * W).toFixed(1) + '" cy="' + (rnd() * H).toFixed(1) + '" r="' + (0.4 + rnd() * 0.6).toFixed(2) + '" fill="#f4efe4" opacity="' + (0.15 + rnd() * 0.25).toFixed(2) + '"/>';
+    if (lit.length > 1) svg += '<polyline points="' + lit.map((p) => p.x.toFixed(1) + "," + p.y.toFixed(1)).join(" ") + '" fill="none" stroke="#f4efe4" stroke-opacity=".28" stroke-width="1"/>';
+    pts.forEach(({ d, x, y }) => {
+      const future = isCurrent && d.key > todayKey;
+      const sel = ui.lbDay === d.key;
+      if (future || !d.stars) {
+        svg += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="1.4" fill="#f4efe4" opacity="' + (future ? 0.15 : 0.4) + '"/>';
+      } else {
+        const r = 3.5 + Math.min(d.stars, 8) * 1.1, k = r * 0.3;
+        const pts8 = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => { const a = (i * Math.PI) / 4 - Math.PI / 2, rr = i % 2 ? k : r; return (x + Math.cos(a) * rr).toFixed(1) + "," + (y + Math.sin(a) * rr).toFixed(1); }).join(" ");
+        svg += '<polygon points="' + pts8 + '" fill="' + (d.checkin ? "#F3D27A" : "#f4efe4") + '"/>';
+        if (d.nova) svg += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (r + 5).toFixed(1) + '" fill="none" stroke="#F3D27A" stroke-opacity=".6"/>';
+      }
+      if (d.key === todayKey) svg += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="13" fill="none" stroke="#f4efe4" stroke-opacity=".35" stroke-dasharray="2 3"/>';
+      if (sel) svg += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="15" fill="none" stroke="#F3D27A" stroke-width="1.5"/>';
+      svg += '<text x="' + x.toFixed(1) + '" y="' + (y + 19).toFixed(1) + '" fill="#f4efe4" opacity=".45" font-size="8" text-anchor="middle" font-family="Instrument Sans, sans-serif">' + d.d + "</text>";
+      if (!future) svg += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="17" fill="transparent" style="cursor:pointer" data-act="lb-day" data-key="' + d.key + '"><title>' + d.d + " " + esc(monthName) + "</title></circle>";
+    });
+    return svg + "</svg>";
+  }
+  function dayDetail(d) {
+    const c = d.checkin, food = foodOn(d.date).reduce((a, e) => a + e.kcal, 0);
+    const mood = c ? MOODS.find((m) => m[0] === c.mood) : null;
+    return '<div class="card stack"><div class="row between base"><div class="caps">' + esc(Fmt.header(d.date)) + '</div><button class="link" data-act="lb-day" data-key="">Close</button></div>' +
+      '<div class="serif s-28">' + d.stars + (d.stars === 1 ? " star" : " stars") + (mood ? " · " + mood[1].toLowerCase() : "") + "</div>" +
+      '<div class="small muted">' + [d.focusMin ? d.focusMin + " min focus" + (d.nova ? " · supernova" : "") : "", food ? Fmt.num(food) + " kcal eaten" : "", c && c.sleep ? c.sleep + " h sleep" : ""].filter(Boolean).join(" · ") + "</div>" +
+      (c && c.words && c.words.length ? '<div class="serif s-22">' + esc(c.words.join(" · ")) + "</div>" : "") +
+      (c && c.good ? '<div class="small">Good thing: “' + esc(c.good) + "”</div>" : "") +
+      d.notes.map((x) => '<div class="small muted">Note · ' + esc(x.text) + "</div>").join("") + "</div>";
+  }
+  function lookbackView() {
+    const n = now(), todayKey = J.dayKey(n), today = J.dayStart(n);
+    const base = new Date(today.getFullYear(), today.getMonth() + ui.lbOffset, 1);
+    const y = base.getFullYear(), mo = base.getMonth(), name = J.MONTHS[mo], isCurrent = ui.lbOffset === 0;
+    const days = monthDays(y, mo);
+    const stars = days.reduce((a, d) => a + d.stars, 0), focusMin = days.reduce((a, d) => a + d.focusMin, 0), checks = days.filter((d) => d.checkin).length;
+    let html = '<div class="row between"><div class="stack tight"><div class="caps">Look back · ' + y + '</div><div class="serif s-52">' + name + "</div></div>" +
+      '<div class="month-nav"><button data-act="lb-month" data-dir="-1" aria-label="Month before">‹</button><button data-act="lb-month" data-dir="1" aria-label="Month after"' + (isCurrent ? " disabled" : "") + ">›</button></div></div>";
+    if (!isCurrent) html += postcard(y, mo);
+    else if (today.getDate() <= 7) {
+      const prev = new Date(y, mo - 1, 1), prevDays = monthDays(prev.getFullYear(), prev.getMonth());
+      if (prevDays.some((d) => d.stars || d.checkin || d.focusMin))
+        html += '<div class="caps">Your ' + J.MONTHS[prev.getMonth()] + " postcard arrived</div>" + postcard(prev.getFullYear(), prev.getMonth());
+    }
+    html += '<div class="sky-map"><div class="label">' + name + " · " + stars + " stars</div>" + skyMap(days, isCurrent, todayKey, name) + "</div>" +
+      '<div class="tiny muted" style="margin-top:-12px">One star per day: bigger means more blocks done. Gold stars are days you checked in, joined into this month\'s constellation; a ring is a supernova. Tap a day.</div>';
+    const sel = ui.lbDay && days.find((d) => d.key === ui.lbDay);
+    if (sel) html += dayDetail(sel);
+    html += '<div class="card"><div class="stats"><div><div class="n">' + stars + '</div><div class="l">stars</div></div><div><div class="n">' + (Math.round((focusMin / 60) * 10) / 10) +
+      '</div><div class="l">hours of focus</div></div><div><div class="n">' + checks + '</div><div class="l">check-ins</div></div></div></div>';
+    if (isCurrent) {
+      const ago = new Date(today.getFullYear(), today.getMonth() - 1, today.getDate(), 12);
+      const agoKey = J.dayKey(ago), agoC = S.checkins[agoKey], agoPlan = S.plans[agoKey];
+      if (agoC || agoPlan) {
+        html += '<div class="card stack"><div class="caps">A month ago today</div>' +
+          (agoC && agoC.words && agoC.words.length ? '<div class="serif s-28">' + esc(agoC.words.join(" · ")) + "</div>" : "") +
+          (agoC && agoC.good ? '<div class="small">“' + esc(agoC.good) + "”</div>" : "") +
+          (agoPlan ? '<div class="small muted">You lit ' + agoPlan.blocks.filter((b) => b.status === "done").length + " stars that day.</div>" : "") + "</div>";
+      }
+    }
+    const goods = days.filter((d) => d.checkin && d.checkin.good).reverse();
+    html += '<div class="card pad-16"><div class="caps" style="margin-bottom:6px">Jar of good things</div>' +
+      (goods.length ? goods.slice(0, 14).map((d) => '<div class="jar-note"><div class="serif s-22">“' + esc(d.checkin.good) + '”</div><div class="tiny muted">' + esc(Fmt.weekday(d.date)) + " " + d.d + " " + name + "</div></div>").join("")
+        : '<div class="small muted">Empty for now. Each evening\'s check-in drops one good thing in here.</div>') + "</div>";
+    const words = wordCounts(days);
+    if (words.length) {
+      const max = words[0][1];
+      html += '<div class="card stack"><div class="caps">Your words this month</div><div class="wordcloud">' + words.slice(0, 14).map(([w, c]) =>
+        '<span style="font-size:' + Math.round(17 + (c / max) * 17) + 'px">' + esc(w) + "</span>").join("") + "</div></div>";
+    }
+    const notes = days.flatMap((d) => d.notes).reverse();
+    if (notes.length) html += '<div class="card pad-16"><div class="caps" style="margin-bottom:6px">Notes</div>' + notes.slice(0, 20).map((x) =>
+      '<div class="jar-note"><div class="small">' + esc(x.text) + '</div><div class="tiny muted">' + esc(Fmt.dayMonthShort(x.time)) + " · " + Fmt.time(x.time) + "</div></div>").join("") + "</div>";
+    if (S.starredQuotes.length) html += '<div class="card pad-16"><div class="caps" style="margin-bottom:6px">Lines you kept</div>' + S.starredQuotes.map((i) => J.QUOTES[i]).filter(Boolean).map((q) =>
+      '<div class="jar-note"><div class="serif s-22">' + esc(q.t) + '</div><div class="tiny muted">' + esc(q.s) + "</div></div>").join("") + "</div>";
+    if (isCurrent) html += '<div class="tiny muted" style="text-align:center">Your ' + name + " postcard arrives on 1 " + J.MONTHS[(mo + 1) % 12] + ".</div>";
+    return html;
   }
 
   // ---------- Events ----------
@@ -813,6 +1225,56 @@
         closeSheet(); break;
       }
       case "e-remove": S.foodLog = S.foodLog.filter((x) => x.id !== ui.sheet.entry.id); save(); closeSheet(); break;
+      case "star-quote": {
+        const i = +el.dataset.i;
+        S.starredQuotes = S.starredQuotes.includes(i) ? S.starredQuotes.filter((x) => x !== i) : S.starredQuotes.concat(i);
+        save(); render(); toast(S.starredQuotes.includes(i) ? "Kept in Look back ✦" : "Removed");
+        break;
+      }
+      case "go-focus": if (ui.sheet) closeSheet(() => { ui.tab = "focus"; render(); window.scrollTo(0, 0); }); else { ui.tab = "focus"; render(); window.scrollTo(0, 0); } break;
+      case "b-focus": closeSheet(() => { ui.tab = "focus"; ui.focusLabel = "Study"; render(); window.scrollTo(0, 0); }); break;
+      case "checkin": if (ui.sheet) closeSheet(openCheckin); else openCheckin(); break;
+      case "b-checkin": closeSheet(openCheckin); break;
+      case "ci-set": ui.sheet.c[el.dataset.k] = +el.dataset.v; renderSheet(); break;
+      case "ci-save": saveCheckin(); break;
+      case "note": { const open = () => openSheet("note", { text: "" }); if (ui.sheet) closeSheet(open); else open(); break; }
+      case "note-save": {
+        const text = (ui.sheet.text || "").trim();
+        if (!text) { toast("Write something first"); break; }
+        S.notes.push({ id: J.newID(), time: now().toISOString(), text });
+        save(); closeSheet(() => toast("Note saved"));
+        break;
+      }
+      case "music-love": {
+        const id = el.dataset.id, loved = S.music.loved;
+        S.music.loved = loved.includes(id) ? loved.filter((x) => x !== id) : loved.concat(id);
+        delete S.music.skipped[id];
+        save(); render(); break;
+      }
+      case "music-skip": {
+        const id = el.dataset.id;
+        S.music.skipped[id] = J.dayKey(J.addDays(midday(n), 3));
+        S.music.loved = S.music.loved.filter((x) => x !== id);
+        save(); render(); toast("Set aside for three days"); break;
+      }
+      case "focus-len": ui.focusLen = +el.dataset.m; render(); break;
+      case "focus-start": startFocus(); break;
+      case "focus-stop": openSheet("focus-stop"); break;
+      case "focus-end": closeSheet(() => completeFocus(true)); break;
+      case "focus-again": ui.focusResult = null; render(); break;
+      case "chip-food": {
+        const f = J.FOOD_BY_ID[el.dataset.food], sh = ui.sheet;
+        if (!f || !sh) break;
+        sh.text = (sh.text ? sh.text.replace(/[,\s]+$/, "") + ", " : "") + f.name.toLowerCase();
+        sh.items = J.parseFood(sh.text);
+        const ta = $('[data-act="food-text"]', sheetRoot);
+        if (ta) ta.value = sh.text;
+        const usePlan = $('[data-act="food-use-plan"]', sheetRoot);
+        if (usePlan) usePlan.classList.add("hidden");
+        refreshFound(); break;
+      }
+      case "lb-month": ui.lbOffset = Math.min(0, ui.lbOffset + +el.dataset.dir); ui.lbDay = null; render(); break;
+      case "lb-day": ui.lbDay = el.dataset.key || null; render(); break;
       case "signout": {
         if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; await push(); }
         const key = localKey();
@@ -822,6 +1284,12 @@
       }
     }
   });
+  function openCheckin() {
+    const ex = S.checkins[J.dayKey(now())];
+    const c = ex ? { mood: ex.mood, energy: ex.energy, stress: ex.stress, sleep: ex.sleep || 7, good: ex.good || "", words: (ex.words || []).concat("", "", "").slice(0, 3) }
+      : { mood: null, energy: null, stress: null, sleep: 7, good: "", words: ["", "", ""] };
+    openSheet("checkin", { c });
+  }
   function moveToNow(id) {
     setBlock(now(), id, (b) => {
       const len = new Date(b.end) - new Date(b.start), start = J.roundUp(now(), 15);
@@ -845,6 +1313,14 @@
       refreshFound();
       const again = $('[data-act="food-manual"][data-id="' + el.dataset.id + '"]', sheetRoot);
       if (again) { again.focus(); try { again.setSelectionRange(keep, keep); } catch (e) { /* number inputs can't set a caret */ } }
+    } else if (act === "focus-label") {
+      ui.focusLabel = el.value;
+    } else if (act === "ci-good") {
+      ui.sheet.c.good = el.value;
+    } else if (act === "ci-word") {
+      ui.sheet.c.words[+el.dataset.i] = el.value;
+    } else if (act === "note-text") {
+      ui.sheet.text = el.value;
     } else if (act === "picker-q") {
       ui.sheet.q = el.value;
       const list = $("#picker-list", sheetRoot);
@@ -858,6 +1334,7 @@
     const el = ev.target;
     const act = el.dataset && el.dataset.act;
     if (act === "food-slot") { ui.sheet.slot = el.value; renderSheet(); }
+    else if (act === "ci-sleep") { ui.sheet.c.sleep = +el.value; }
     else if (act === "wake" && el.value) {
       const n = now(), woke = J.at(J.dayStart(n), el.value);
       ui.suggestion = { key: J.dayKey(n), wokeAt: woke.toISOString(), blocks: J.suggestDay(n, woke, S.routine) };
@@ -943,8 +1420,35 @@
     setInterval(() => {
       applySky();
       const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
-      if (!ui.sheet && !typing && user && S && S.profile && ui.tab !== "me") render();
+      if (!ui.sheet && !typing && user && S && S.profile && ui.tab !== "me" && ui.tab !== "focus") render();
     }, 30000);
+    // The focus timer: a second-by-second clock, and the star when time is up (even if you were on another screen).
+    setInterval(() => {
+      if (!S || !S.focusRun) return;
+      if (focusRemaining() <= 0) completeFocus(false);
+      else { const el = $("#focus-timer"); if (el) el.textContent = clock(focusRemaining()); }
+    }, 1000);
+    document.addEventListener("visibilitychange", () => {
+      if (!S) return;
+      if (document.hidden) {
+        if (S.focusRun) { S.focusRun.away = (S.focusRun.away || 0) + 1; save(); }
+      } else {
+        applySky();
+        if (S.focusRun && focusRemaining() <= 0) completeFocus(false);
+        else if (!ui.sheet && user && S.profile) render();
+      }
+    });
+    // A soft ripple in the sky wherever you tap.
+    const still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still) document.addEventListener("pointerdown", (e) => {
+      const fx = $("#sky-fx");
+      if (!fx || fx.querySelectorAll("b").length > 4) return;
+      const b = document.createElement("b");
+      b.style.left = e.clientX + "px";
+      b.style.top = e.clientY + "px";
+      fx.appendChild(b);
+      setTimeout(() => b.remove(), 1500);
+    }, { passive: true });
     if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
       navigator.serviceWorker.register("sw.js").catch(() => {});
     }

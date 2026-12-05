@@ -1,5 +1,5 @@
 // Keeps Jugnu opening without a connection. Pages and files: network first, the saved copy when offline.
-const CACHE = "jugnu-v2";
+const CACHE = "jugnu-v3";
 const FILES = ["./", "index.html", "styles.css", "config.js", "data.js", "logic.js", "app.js", "supabase.js",
   "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png", "favicon.png",
   "InstrumentSerif-Italic.ttf", "InstrumentSerif-Regular.ttf", "InstrumentSans-Regular.ttf",

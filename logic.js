@@ -495,9 +495,53 @@
           studyStart, minEnd, false, "suggested");
       }
     }
-    add("checkIn", "Wind down", "Before bed", checkIn, new Date(checkIn.getTime() + 10 * MIN), false, "suggested");
+    add("checkIn", "Check-in", "Before bed · two minutes", checkIn, new Date(checkIn.getTime() + 10 * MIN), false, "suggested");
     return blocks.sort((a, b) => new Date(a.start) - new Date(b.start));
   }
+
+
+  // ---------- Music ----------
+  // Picks for each part of the day. Seeds from JM; "Play" opens a Spotify search, so no account linking is needed.
+  const M = (title, artist) => ({ id: (title + "|" + (artist || "")).toLowerCase(), title, artist: artist || "" });
+  const MUSIC = {
+    morning: { name: "the morning", line: "Devotional, to start slow", picks: [
+      M("Shiv Tandav Stotram"), M("Hanuman Chalisa"), M("Achyutam Keshavam"), M("Gayatri Mantra"), M("Raghupati Raghav Raja Ram")] },
+    work: { name: "work", line: "English pop, light enough to think to", picks: [
+      M("Castle on the Hill", "Ed Sheeran"), M("Espresso", "Sabrina Carpenter"), M("Cruel Summer", "Taylor Swift"), M("Shivers", "Ed Sheeran"),
+      M("Please Please Please", "Sabrina Carpenter"), M("Shake It Off", "Taylor Swift"), M("Feather", "Sabrina Carpenter"), M("Love Story", "Taylor Swift")] },
+    workout: { name: "your workout", line: "Pumped Hindi and English pop", picks: [
+      M("Get On The Floor"), M("Malhari", "Vishal Dadlani"), M("Zinda", "Siddharth Mahadevan"), M("Kar Har Maidaan Fateh", "Sukhwinder Singh, Shreya Ghoshal"),
+      M("Badtameez Dil", "Benny Dayal"), M("Can't Hold Us", "Macklemore & Ryan Lewis"), M("Levitating", "Dua Lipa"), M("Kala Chashma", "Badshah, Neha Kakkar")] },
+    walk: { name: "the walk", line: "Easy and upbeat, to keep you moving", picks: [
+      M("Ilahi", "Arijit Singh"), M("Safarnama", "Lucky Ali"), M("Matargashti", "Mohit Chauhan"), M("Galway Girl", "Ed Sheeran"),
+      M("Sooraj Dooba Hai", "Arijit Singh, Aditi Singh Sharma"), M("Levitating", "Dua Lipa")] },
+    study: { name: "studying", line: "No words, just space to think", picks: [
+      M("Cornfield Chase", "Hans Zimmer"), M("Experience", "Ludovico Einaudi"), M("Weightless", "Marconi Union"), M("Clair de Lune", "Claude Debussy"),
+      M("Nuvole Bianche", "Ludovico Einaudi"), M("Time", "Hans Zimmer")] },
+    winddown: { name: "winding down", line: "Slow Hindi to land the day", picks: [
+      M("Yun Hi", "Mohit Chauhan"), M("Tum Se Hi", "Mohit Chauhan"), M("Kun Faya Kun", "A. R. Rahman, Javed Ali, Mohit Chauhan"),
+      M("Agar Tum Saath Ho", "Arijit Singh, Alka Yagnik"), M("Phir Le Aaya Dil", "Arijit Singh"), M("Tujhe Kitna Chahne Lage", "Arijit Singh")] },
+  };
+  /** Which music fits right now: the block you're in first, then the time of day. */
+  function musicMoment(date, plan, focusing) {
+    if (focusing) return "study";
+    const d = new Date(date);
+    const live = plan && plan.blocks.find((b) => b.status !== "skipped" && new Date(b.start) <= d && d < new Date(b.end));
+    if (live) {
+      if (live.kind === "workout") return "workout";
+      if (live.kind === "walk") return "walk";
+      if (live.kind === "study") return "study";
+      if (live.kind === "work") return "work";
+      if (live.kind === "checkIn" || live.kind === "nap") return "winddown";
+    }
+    const m = d.getHours() * 60 + d.getMinutes();
+    if (m >= 240 && m < 630) return "morning";
+    if (m >= 630 && m < 1110) return "work";
+    if (m >= 1110 && m < 1260) return "walk";
+    if (m >= 1260 && m < 1380) return "study";
+    return "winddown";
+  }
+  const spotifyLink = (pick) => "https://open.spotify.com/search/" + encodeURIComponent((pick.title + " " + pick.artist).trim());
 
   // ---------- Quotes ----------
   const QUOTES = D.quotes;
@@ -521,6 +565,7 @@
     sky, FOODS, FOOD_BY_ID, searchFoods, parseFood, kcalOf, proteinOf, unitLabel, unitStep, formatAmount,
     SLOTS, SLOT, slotAt, plannedItems, planSummary, planTotals,
     ACTIVITY, maintenance, calorieTarget, proteinTarget,
-    WARM_UP, COOL_DOWN, KNEE_RULE, SESSIONS, workoutDay, suggestDay, quoteFor, newID,
+    WARM_UP, COOL_DOWN, KNEE_RULE, SESSIONS, workoutDay, suggestDay, quoteFor, newID, QUOTES, MONTHS,
+    MUSIC, musicMoment, spotifyLink,
   };
 })();
