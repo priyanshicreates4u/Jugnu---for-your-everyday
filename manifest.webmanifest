@@ -1,0 +1,16 @@
+{
+  "name": "Jugnu",
+  "short_name": "Jugnu",
+  "description": "A calm day planner with meals, workouts and a sky that follows the clock.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFD54A",
+  "theme_color": "#FBEAE4",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
