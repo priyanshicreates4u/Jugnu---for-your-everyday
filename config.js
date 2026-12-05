@@ -3,6 +3,6 @@
 // Both values come from Supabase → Project Settings → API. The anon key is safe to be public:
 // the database only lets each signed-in person read and write their own row.
 window.JUGNU_CONFIG = {
-  supabaseUrl: "",
-  supabaseAnonKey: "",
+  supabaseUrl: "https://zcpprulqjggurwtavvib.supabase.co",
+  supabaseAnonKey: "sb_publishable_rL8b96OQmuzkTx68F7jrMg_MtuEX5ZI",
 };
