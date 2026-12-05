@@ -16,7 +16,7 @@ About 10 minutes. Supabase keeps the logins and each person's data; GitHub holds
 ## 2. GitHub + Vercel (the link)
 
 1. On GitHub, create a **New repository** called `jugnu`. Private is fine.
-2. On the empty repository page, click **uploading an existing file**. Open the jugnu-web folder on your Mac, select everything inside it (not the folder itself) and drag it onto the page. Then click **Commit changes**.
+2. On the empty repository page, click **uploading an existing file**. Open the jugnu folder on your Mac, press Cmd+A to select every file, and drag them onto the page. There are no subfolders, so this works in any browser. Then click **Commit changes**.
 3. On Vercel: **Add New → Project**, import the `jugnu` repository. Framework preset: **Other**. Leave the build command empty. Click **Deploy**. You get a link ending in `.vercel.app`.
 4. Back in Supabase: **Authentication → URL Configuration → Site URL**, paste your Vercel link and save. This makes "Forgot password" emails open Jugnu.
 

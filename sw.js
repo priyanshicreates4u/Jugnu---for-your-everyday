@@ -1,9 +1,9 @@
 // Keeps Jugnu opening without a connection. Pages and files: network first, the saved copy when offline.
-const CACHE = "jugnu-v1";
-const FILES = ["./", "index.html", "styles.css", "config.js", "data.js", "logic.js", "app.js", "vendor/supabase.js",
-  "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/favicon.png",
-  "fonts/InstrumentSerif-Italic.ttf", "fonts/InstrumentSerif-Regular.ttf", "fonts/InstrumentSans-Regular.ttf",
-  "fonts/InstrumentSans-Medium.ttf", "fonts/InstrumentSans-SemiBold.ttf", "fonts/IndieFlower-Regular.ttf"];
+const CACHE = "jugnu-v2";
+const FILES = ["./", "index.html", "styles.css", "config.js", "data.js", "logic.js", "app.js", "supabase.js",
+  "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png", "favicon.png",
+  "InstrumentSerif-Italic.ttf", "InstrumentSerif-Regular.ttf", "InstrumentSans-Regular.ttf",
+  "InstrumentSans-Medium.ttf", "InstrumentSans-SemiBold.ttf", "IndieFlower-Regular.ttf"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
 });

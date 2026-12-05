@@ -178,7 +178,7 @@
   function authView() {
     const up = ui.authMode === "signup";
     return '<div class="auth">' +
-      '<img src="icons/icon-192.png" alt="" width="64" height="64" style="border-radius:16px">' +
+      '<img src="icon-192.png" alt="" width="64" height="64" style="border-radius:16px">' +
       '<div class="serif s-56">Jugnu</div>' +
       '<div class="serif s-25 muted">A day planner that twinkles: your day, your meals and your moves, kindly.</div>' +
       '<div class="seg"><button class="' + (up ? "" : "on") + '" data-act="auth-mode" data-mode="signin">Sign in</button>' +
